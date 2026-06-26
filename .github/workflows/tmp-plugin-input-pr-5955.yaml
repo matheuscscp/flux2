@@ -1,0 +1,57 @@
+name: tmp-plugin-input-pr-5955
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - tmp/test-plugin-input-5955-20260626
+
+permissions: read-all
+
+jobs:
+  plugin-input:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR source
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          repository: fluxcd/flux2
+          ref: refs/pull/5955/head
+          path: flux2-pr
+
+      - name: Setup Go
+        uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version-file: flux2-pr/go.mod
+          cache-dependency-path: flux2-pr/go.sum
+
+      - name: Build Flux from PR
+        shell: bash
+        working-directory: flux2-pr
+        run: |
+          set -euo pipefail
+          mkdir -p cmd/flux/manifests "$RUNNER_TEMP/flux-bin"
+          printf 'apiVersion: v1\nkind: List\nitems: []\n' > cmd/flux/manifests/dummy.yaml
+          CGO_ENABLED=0 go build -ldflags="-s -w -X main.VERSION=0.0.0-pr-5955" -o "$RUNNER_TEMP/flux-bin/flux" ./cmd/flux
+          touch "$RUNNER_TEMP/flux-bin/FLUX_EXEC_FILE"
+          chmod +x "$RUNNER_TEMP/flux-bin/flux" "$RUNNER_TEMP/flux-bin/FLUX_EXEC_FILE"
+
+      - name: Setup Flux with plugin input
+        id: setup
+        uses: fluxcd/flux2/action@refs/pull/5955/head
+        with:
+          bindir: ${{ runner.temp }}/flux-bin
+          plugins: |
+            mirror@0.0.1
+
+      - name: Assert plugin installation
+        shell: bash
+        env:
+          ACTION_PLUGIN_DIR: ${{ steps.setup.outputs['plugin-dir'] }}
+        run: |
+          set -euo pipefail
+          test -n "$ACTION_PLUGIN_DIR"
+          test "$FLUXCD_PLUGINS" = "$ACTION_PLUGIN_DIR"
+          test -x "$ACTION_PLUGIN_DIR/flux-mirror"
+          flux plugin list
+          flux mirror --help
