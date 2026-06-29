@@ -1,0 +1,61 @@
+name: tmp-plugin-digest-pr-5955
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - tmp/test-plugin-digest-5955-20260629
+
+permissions: read-all
+
+jobs:
+  plugin-digest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR source
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          repository: fluxcd/flux2
+          ref: refs/pull/5955/head
+          path: flux2-pr
+
+      - name: Setup Go
+        uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version-file: flux2-pr/go.mod
+          cache-dependency-path: flux2-pr/go.sum
+
+      - name: Build Flux from PR
+        shell: bash
+        working-directory: flux2-pr
+        run: |
+          set -euo pipefail
+          mkdir -p cmd/flux/manifests "$RUNNER_TEMP/flux-bin"
+          printf 'apiVersion: v1\nkind: List\nitems: []\n' > cmd/flux/manifests/dummy.yaml
+          CGO_ENABLED=0 go build -ldflags="-s -w -X main.VERSION=2.9.0" -o "$RUNNER_TEMP/flux-bin/flux" ./cmd/flux
+          touch "$RUNNER_TEMP/flux-bin/FLUX_EXEC_FILE"
+          chmod +x "$RUNNER_TEMP/flux-bin/flux" "$RUNNER_TEMP/flux-bin/FLUX_EXEC_FILE"
+
+      - name: Setup Flux with digest plugin input
+        id: setup
+        uses: fluxcd/flux2/action@refs/pull/5955/head
+        with:
+          version: "2.9.0"
+          bindir: ${{ runner.temp }}/flux-bin
+          plugin-dir: ${{ runner.temp }}/flux-plugins-digest
+          plugins: |
+            mirror@sha256:91a1e04c2015ee66b1633e362cdb6d4550891b91bf3391a83414b9e9912e53f1
+
+      - name: Assert exported plugin environment
+        shell: bash
+        env:
+          ACTION_PLUGIN_DIR: ${{ steps.setup.outputs['plugin-dir'] }}
+          EXPECTED_PLUGIN_DIR: ${{ runner.temp }}/flux-plugins-digest
+        run: |
+          set -euo pipefail
+          test -n "${FLUXCD_PLUGINS:-}"
+          test "$FLUXCD_PLUGINS" = "$EXPECTED_PLUGIN_DIR"
+          test "$ACTION_PLUGIN_DIR" = "$EXPECTED_PLUGIN_DIR"
+          test -x "$FLUXCD_PLUGINS/flux-mirror"
+          flux plugin list
+          flux mirror --help
