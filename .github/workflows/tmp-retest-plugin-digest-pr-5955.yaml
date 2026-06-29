@@ -1,0 +1,51 @@
+name: tmp retest plugin digest pr 5955
+
+on:
+  push:
+    branches:
+      - tmp/retest-plugin-5955-20260629
+
+permissions:
+  contents: read
+
+jobs:
+  plugin-digest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Build PR flux
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p cmd/flux/manifests "$RUNNER_TEMP/flux-bin"
+          printf "apiVersion: v1\nkind: List\nitems: []\n" > cmd/flux/manifests/dummy.yaml
+          CGO_ENABLED=0 go build -ldflags="-s -w -X main.VERSION=0.0.0-pr" -o "$RUNNER_TEMP/flux-bin/flux" ./cmd/flux
+
+      - name: Setup Flux with digest plugin
+        id: setup
+        uses: ./action
+        with:
+          version: 0.0.0-pr
+          bindir: ${{ runner.temp }}/flux-bin
+          plugins: |
+            mirror@sha256:91a1e04c2015ee66b1633e362cdb6d4550891b91bf3391a83414b9e9912e53f1
+
+      - name: Verify plugin env outside action
+        shell: bash
+        env:
+          ACTION_PLUGIN_DIR: ${{ steps.setup.outputs.plugin-dir }}
+        run: |
+          set -euo pipefail
+          test -n "${FLUXCD_PLUGINS:-}"
+          test -n "${ACTION_PLUGIN_DIR:-}"
+          test "$ACTION_PLUGIN_DIR" = "$FLUXCD_PLUGINS"
+          test -x "$FLUXCD_PLUGINS/flux-mirror"
+          flux plugin list
+          flux mirror --help
