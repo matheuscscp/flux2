@@ -1,0 +1,39 @@
+name: tmp-plugin-gate-pr-5955
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - tmp/test-plugin-gate-5955-20260629
+
+permissions: read-all
+
+jobs:
+  plugin-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Setup Flux with unsupported plugin version
+        id: setup
+        continue-on-error: true
+        uses: fluxcd/flux2/action@refs/pull/5955/head
+        with:
+          version: "2.8.8"
+          plugins: |
+            mirror@0.0.1
+
+      - name: Assert plugin support gate
+        shell: bash
+        env:
+          ACTION_OUTCOME: ${{ steps.setup.outcome }}
+          ACTION_PLUGIN_DIR: ${{ steps.setup.outputs['plugin-dir'] }}
+        run: |
+          set -euo pipefail
+          test "$ACTION_OUTCOME" = "failure"
+          test -z "${FLUXCD_PLUGINS:-}"
+          test -z "${ACTION_PLUGIN_DIR:-}"
+          flux -v
+          if flux plugin --help >/tmp/flux-plugin-help 2>&1; then
+            echo "expected flux plugin to be unavailable"
+            exit 1
+          fi
+          grep -q 'unknown command "plugin"' /tmp/flux-plugin-help
